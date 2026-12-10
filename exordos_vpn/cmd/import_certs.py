@@ -18,7 +18,7 @@ import decimal
 import glob
 import logging
 import os
-from pathlib import Path
+import pathlib
 import secrets
 import string
 import sys
@@ -56,7 +56,7 @@ def main():
 
     cert_names = []
     for file in glob.glob(os.path.join(CONF.easyrsa_dir, "pki", "issued", "*.crt")):
-        if (name := Path(file).stem) not in names_to_ignore:  # noqa: E741
+        if (name := pathlib.Path(file).stem) not in names_to_ignore:
             cert_names.append(name)
     with contexts.Context().session_manager() as s:
         for name in cert_names:

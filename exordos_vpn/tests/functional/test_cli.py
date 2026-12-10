@@ -18,7 +18,7 @@ import datetime
 import json
 import uuid
 
-from click.testing import CliRunner
+from click import testing
 import netaddr
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
@@ -41,7 +41,7 @@ class CliTestCase(base.DbTestCase):
 
     def setup_method(self):
         super().setup_method()
-        self.runner = CliRunner()
+        self.runner = testing.CliRunner()
 
     def _invoke(self, monkeypatch, args):
         def fake_ensure_config(ctx):
