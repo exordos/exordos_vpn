@@ -15,7 +15,7 @@
 #    under the License.
 
 import base64
-from io import BytesIO
+import io
 import json
 import os
 import secrets
@@ -33,9 +33,9 @@ from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as ra_exceptions
 from restalchemy.storage.sql import engines
-from rich.console import Console
-from rich.table import Table
-from rich.tree import Tree
+from rich import console
+from rich import table as rich_table
+from rich import tree as rich_tree
 
 from exordos_vpn.common import config
 from exordos_vpn.common import constants as c
@@ -45,7 +45,7 @@ from exordos_vpn.common import ovpn_config
 from exordos_vpn.common import privatebin
 from exordos_vpn.dm import models
 
-CONSOLE = Console()
+CONSOLE = console.Console()
 CONF = cfg.CONF
 ra_config_opts.register_posgresql_db_opts(CONF)
 config.register_service_config_opts_file_only()
@@ -61,10 +61,10 @@ def _print_output(ctx, columns, rows):
     """Print data as a table or JSON depending on --format option."""
     fmt = ctx.obj.get("format", FORMAT_TABLE)
     if fmt == FORMAT_JSON:
-        data = [dict(zip(columns, row)) for row in rows]
+        data = [dict(zip(columns, row, strict=False)) for row in rows]
         click.echo(json.dumps(data, indent=2, default=str))
     else:
-        table = Table(show_header=True, header_style="bold magenta")
+        table = rich_table.Table(show_header=True, header_style="bold magenta")
         for col in columns:
             table.add_column(col)
         for row in rows:
@@ -212,7 +212,7 @@ def _generate_qr_base64(data):
     qr.add_data(data)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
-    buffered = BytesIO()
+    buffered = io.BytesIO()
     img.save(buffered, format="PNG")
     img_str = base64.b64encode(buffered.getvalue()).decode("utf-8")
     return img_str
@@ -299,7 +299,7 @@ def _resolve_otp_device(session, account, otp_uuid=None, with_disabled=False):
         return device, False
     else:
         CONSOLE.print("User has multiple OTP devices. Please specify --otp-uuid.")
-        table = Table(show_header=True, header_style="bold magenta")
+        table = rich_table.Table(show_header=True, header_style="bold magenta")
         table.add_column("uuid", style="dim", width=36)
         table.add_column("name")
         table.add_column("status")
@@ -1755,7 +1755,7 @@ def _print_department_tree(ctx, departments, effective):
         ]
         click.echo(json.dumps(data, indent=2))
     else:
-        tree = Tree("departments", hide_root=True)
+        tree = rich_tree.Tree("departments", hide_root=True)
         for department in each_root():
             _add_department_branch(tree, department, children, effective, visited)
         CONSOLE.print(tree)

@@ -17,7 +17,7 @@
 import base64
 import os
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers import aead
 from oslo_config import cfg
 
 from exordos_vpn.common import constants as c
@@ -45,7 +45,7 @@ def encrypt_otp_secret(plaintext_secret):
     """
     key = _get_encryption_key()
     nonce = os.urandom(_NONCE_SIZE)
-    aesgcm = AESGCM(key)
+    aesgcm = aead.AESGCM(key)
     ciphertext = aesgcm.encrypt(nonce, plaintext_secret.encode("utf-8"), None)
     # ciphertext includes the 16-byte GCM tag at the end
     return base64.b64encode(nonce + ciphertext).decode("utf-8")
@@ -68,6 +68,6 @@ def decrypt_otp_secret(encrypted_secret):
     raw = base64.b64decode(encrypted_secret)
     nonce = raw[:_NONCE_SIZE]
     ciphertext = raw[_NONCE_SIZE:]
-    aesgcm = AESGCM(key)
+    aesgcm = aead.AESGCM(key)
     plaintext = aesgcm.decrypt(nonce, ciphertext, None)
     return plaintext.decode("utf-8")

@@ -14,11 +14,11 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from pbincli.api import PrivateBin
-from pbincli.format import Paste
+from pbincli import api as pbincli_api
+from pbincli import format
 
 
-class _MultiFilePaste(Paste):
+class _MultiFilePaste(format.Paste):
     """Paste subclass that supports multiple file attachments.
 
     The parent class stores a single attachment as a string; this subclass
@@ -32,11 +32,13 @@ class _MultiFilePaste(Paste):
         self._attachment_name = []
 
     def addAttachment(self, name, data):
-        from base64 import b64encode
-        from mimetypes import guess_type
+        import base64
+        import mimetypes
 
-        mime = guess_type(name, strict=False)[0] or "application/octet-stream"
-        self._attachment.append("data:" + mime + ";base64," + b64encode(data).decode())
+        mime = mimetypes.guess_type(name, strict=False)[0] or "application/octet-stream"
+        self._attachment.append(
+            "data:" + mime + ";base64," + base64.b64encode(data).decode()
+        )
         self._attachment_name.append(name)
 
 
@@ -79,7 +81,7 @@ def create_paste(
     if settings:
         cfg.update(settings)
 
-    api = PrivateBin(cfg)
+    api = pbincli_api.PrivateBin(cfg)
 
     paste = _MultiFilePaste()
     paste.setVersion(api.getVersion())
