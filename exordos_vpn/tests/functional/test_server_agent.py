@@ -512,6 +512,44 @@ class TestServerAgentRouting(TestServerAgentFirewall):
         )
         assert name not in agent._list_managed_ipsets()
 
+    def test_selective_masquerade_splits_default_route_and_skips_empty(
+        self, tmp_path, iptables_netns, monkeypatch
+    ):
+        monkeypatch.setattr(
+            server_agent,
+            "_resolve_domain",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                server_agent.dns.exception.DNSException("NXDOMAIN")
+            ),
+        )
+        models.Service(
+            name="unresolved",
+            domains=["missing.example"],
+            masquerade=True,
+        ).insert()
+        conf = self._make_conf(tmp_path)
+        agent = server_agent.AgentService(iter_min_period=4, prefixes={"": conf})
+        iptables = server_agent.IPTABLES_BIN_PATH
+        original_rules = iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING")
+
+        agent._reconcile_routing()
+        assert server_agent.MASQUERADE_IPSET not in agent._list_managed_ipsets()
+        assert (
+            iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING")
+            == original_rules
+        )
+
+        models.Service(
+            name="default-route",
+            subnets=[netaddr.IPNetwork("0.0.0.0/0")],
+            masquerade=True,
+        ).insert()
+        agent._reconcile_routing()
+        assert iptables_netns.get_ipset_members(server_agent.MASQUERADE_IPSET) == {
+            "0.0.0.0/1",
+            "128.0.0.0/1",
+        }
+
 
 class TestServerAgentRoutingFailures(TestServerAgentFirewall):
     """Failure-path coverage for the ipset/ip command wrappers.

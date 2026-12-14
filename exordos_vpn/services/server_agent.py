@@ -515,6 +515,11 @@ class AgentService(basic.BasicService):
         except Exception:
             LOG.exception("ipset reconciliation failed, will retry")
 
+        try:
+            self._reconcile_masquerade(services, resolved)
+        except Exception:
+            LOG.exception("masquerade reconciliation failed, will retry")
+
         if routing_enabled:
             try:
                 routed = self._filter_routable_services(services)
@@ -702,7 +707,7 @@ class AgentService(basic.BasicService):
     def _reconcile_ipsets(self, services, resolved_domains):
         """Ensure one ipset per domain-based Service, and remove stale ones
         for services that no longer have domains (or were deleted)."""
-        managed = self._list_managed_ipsets()
+        managed = self._list_managed_ipsets() - {MASQUERADE_IPSET}
         desired_names = set()
 
         for service in services:
@@ -715,15 +720,6 @@ class AgentService(basic.BasicService):
                 desired_ips.update(resolved_domains.get(str(domain), set()))
             self._reconcile_ipset(name, desired_ips, exists=name in managed)
 
-        try:
-            if self._reconcile_masquerade(
-                services, resolved_domains, exists=MASQUERADE_IPSET in managed
-            ):
-                desired_names.add(MASQUERADE_IPSET)
-        except Exception:
-            desired_names.add(MASQUERADE_IPSET)
-            LOG.exception("masquerade reconciliation failed, will retry")
-
         for stale in managed - desired_names:
             try:
                 self._run_ipset("destroy", stale)
@@ -734,7 +730,7 @@ class AgentService(basic.BasicService):
                     exc_info=True,
                 )
 
-    def _reconcile_masquerade(self, services, resolved_domains, exists):
+    def _reconcile_masquerade(self, services, resolved_domains):
         destinations = netaddr.IPSet()
         for service in services:
             if service.masquerade:
@@ -743,14 +739,16 @@ class AgentService(basic.BasicService):
                 )
                 for domain in service.domains:
                     destinations.update(resolved_domains.get(str(domain), ()))
+        exists = MASQUERADE_IPSET in self._list_managed_ipsets()
         if not destinations and not exists:
-            return False
+            return
 
-        networks = list(destinations.iter_cidrs())
-        if networks and networks[0].prefixlen == 0:
+        members = {
+            str(net.ip) if net.prefixlen == 32 else str(net)
+            for cidr in destinations.iter_cidrs()
             # hash:net accepts all IPv4 prefixes except /0.
-            networks = list(networks[0].subnet(1))
-        members = {str(net.ip) if net.prefixlen == 32 else str(net) for net in networks}
+            for net in (cidr.subnet(1) if cidr.prefixlen == 0 else (cidr,))
+        }
         target = (
             "-m",
             "set",
@@ -764,6 +762,7 @@ class AgentService(basic.BasicService):
             str(netaddr.IPNetwork(conf.openvpn_subnet_cidr).cidr)
             for conf in self.prefixes.values()
         }
+        # Exclude LOCAL so gateway-originated traffic from its own VPN IP is untouched.
         desired = {
             ("-s", subnet, "-m", "addrtype", "!", "--src-type", "LOCAL", *target)
             for subnet in subnets
@@ -786,7 +785,8 @@ class AgentService(basic.BasicService):
             )
             for rule in sorted(desired - current):
                 self._run_iptables("-t", "nat", "-A", "POSTROUTING", *rule)
-        return bool(members)
+        elif exists:
+            self._run_ipset("destroy", MASQUERADE_IPSET)
 
     def _run_ip(self, *args):
         """Run an `ip` command, raising on any failure."""
