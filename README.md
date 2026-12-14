@@ -141,9 +141,9 @@ A service needs at least one of `--subnets`/`--domains`. See [External resources
 
 | Command | Description |
 |---|---|
-| `service-create <name> [--subnets SUBNETS] [--domains DOMAINS] [--nexthop IP] [--tags TAGS] [--description TEXT] [--kinds KINDS]` | Create service |
+| `service-create <name> [--subnets SUBNETS] [--domains DOMAINS] [--nexthop IP] [--masquerade] [--tags TAGS] [--description TEXT] [--kinds KINDS]` | Create service |
 | `service-list` | List services |
-| `service-reset <service> [--name NAME] [--subnets SUBNETS] [--domains DOMAINS] [--nexthop IP] [--tags TAGS] [--description TEXT] [--kinds KINDS]` | Overwrite service fields (`--nexthop ""` clears it) |
+| `service-reset <service> [--name NAME] [--subnets SUBNETS] [--domains DOMAINS] [--nexthop IP] [--masquerade or --no-masquerade] [--tags TAGS] [--description TEXT] [--kinds KINDS]` | Overwrite service fields (`--nexthop ""` clears it) |
 | `service-set-nexthop <service> <nexthop>` | Route the service via a nexthop gateway IP (`""` clears it back to normal routing) |
 | `service-add-subnet <service> <subnets>` | Add subnets |
 | `service-remove-subnet <service> <subnets>` | Remove subnets |
@@ -257,6 +257,16 @@ The above makes traffic reach the VPN gateway; nexthop routing (below) then cont
 The nexthop must be **directly reachable from the VPN gateway** (an on-link route, no intermediate gateway) — that's a kernel requirement for `via`. The agent verifies this upfront (`ip route get`) and skips routes via a nexthop that doesn't qualify, with a warning in the log; ipset/route failures in general are logged and retried, never blocking firewall/CCD reconciliation.
 
 New system dependency: `ipset` must be installed on the VPN gateway host (alongside the already-required `iptables`).
+
+### Selective masquerading
+
+Set `masquerade: true` on a service or use `service-reset <service> --masquerade`.
+The server agent collects the IPv4 subnets and DNS A records of opted-in
+services in `exvpn_svc_masquerade`. It adds a rule in `nat/POSTROUTING` for each
+configured VPN source subnet. All allowed VPN traffic to an address in the
+set uses the outgoing interface's address, including addresses shared by
+several services. This works independently of `nexthop` and `routing_enabled`.
+Changes apply to new connections.
 
 **Caveat — CDN / shared-IP domains.** DNS-pinning a domain to an ipset works well for services with stable, dedicated IPs. It's a poor fit for domains fronted by a shared-IP CDN (Cloudflare, Akamai, etc.): the resolved IP can be shared by thousands of unrelated domains (so a route/ACL keyed on that IP is broader than intended), and can rotate faster than is practical to track. Prefer this feature for domains with dedicated IPs; for CDN-fronted domains, routing all of the relevant tag's traffic through the nexthop (rather than DNS-pinning specific domains) and letting the nexthop's own SNI/domain-aware routing (e.g. xray) make the per-domain decision is more robust.
 

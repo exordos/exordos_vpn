@@ -433,6 +433,7 @@ class Service(CommonModel, models.ModelWithNameDesc):
         types.AllowNone(types_network.IPAddress()),
         default=None,
     )
+    masquerade = properties.property(types.Boolean(), default=False)
 
     def validate(self):
         """Runs on construction and on every UPDATE (restalchemy calls it

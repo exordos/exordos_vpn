@@ -39,6 +39,7 @@ FIREWALL_TABLE = "filter"
 IPSET_BIN_PATH = "/usr/sbin/ipset"
 IP_BIN_PATH = "/usr/sbin/ip"
 IPSET_NAME_PREFIX = "exvpn_svc_"
+MASQUERADE_IPSET = f"{IPSET_NAME_PREFIX}masquerade"
 DEFAULT_DNS_TTL_FLOOR_SECONDS = 30
 DNS_FAILURE_BACKOFF_MAX_SECONDS = 3600
 DNS_FAILURE_BACKOFF_FACTOR = 2
@@ -677,7 +678,7 @@ class AgentService(basic.BasicService):
                 members.add(line.strip())
         return members
 
-    def _reconcile_ipset(self, name, desired_ips, exists):
+    def _reconcile_ipset(self, name, desired_ips, exists, set_type="hash:ip"):
         """Atomically swap an ipset's membership to desired_ips.
 
         Uses a temp-set + swap so there's no window with an empty/partial
@@ -689,12 +690,12 @@ class AgentService(basic.BasicService):
             return
 
         tmp_name = f"{name}_tmp"
-        self._run_ipset("create", tmp_name, "hash:ip", "-exist")
+        self._run_ipset("create", tmp_name, set_type, "-exist")
         self._run_ipset("flush", tmp_name)
         for ip in desired_ips:
             self._run_ipset("add", tmp_name, ip)
         if not exists:
-            self._run_ipset("create", name, "hash:ip", "-exist")
+            self._run_ipset("create", name, set_type, "-exist")
         self._run_ipset("swap", tmp_name, name)
         self._run_ipset("destroy", tmp_name)
 
@@ -714,6 +715,15 @@ class AgentService(basic.BasicService):
                 desired_ips.update(resolved_domains.get(str(domain), set()))
             self._reconcile_ipset(name, desired_ips, exists=name in managed)
 
+        try:
+            if self._reconcile_masquerade(
+                services, resolved_domains, exists=MASQUERADE_IPSET in managed
+            ):
+                desired_names.add(MASQUERADE_IPSET)
+        except Exception:
+            desired_names.add(MASQUERADE_IPSET)
+            LOG.exception("masquerade reconciliation failed, will retry")
+
         for stale in managed - desired_names:
             try:
                 self._run_ipset("destroy", stale)
@@ -723,6 +733,60 @@ class AgentService(basic.BasicService):
                     stale,
                     exc_info=True,
                 )
+
+    def _reconcile_masquerade(self, services, resolved_domains, exists):
+        destinations = netaddr.IPSet()
+        for service in services:
+            if service.masquerade:
+                destinations.update(
+                    subnet for subnet in service.subnets if subnet.version == 4
+                )
+                for domain in service.domains:
+                    destinations.update(resolved_domains.get(str(domain), ()))
+        if not destinations and not exists:
+            return False
+
+        networks = list(destinations.iter_cidrs())
+        if networks and networks[0].prefixlen == 0:
+            # hash:net accepts all IPv4 prefixes except /0.
+            networks = list(networks[0].subnet(1))
+        members = {str(net.ip) if net.prefixlen == 32 else str(net) for net in networks}
+        target = (
+            "-m",
+            "set",
+            "--match-set",
+            MASQUERADE_IPSET,
+            "dst",
+            "-j",
+            "MASQUERADE",
+        )
+        subnets = {
+            str(netaddr.IPNetwork(conf.openvpn_subnet_cidr).cidr)
+            for conf in self.prefixes.values()
+        }
+        desired = {
+            ("-s", subnet, "-m", "addrtype", "!", "--src-type", "LOCAL", *target)
+            for subnet in subnets
+            if members
+        }
+        rules = self._run_iptables("-t", "nat", "-S", "POSTROUTING")
+        current = set()
+        for line in rules.splitlines():
+            action, chain, *rule = line.split()
+            rule = tuple(rule)
+            if action == "-A" and rule[-len(target) :] == target:
+                if rule not in desired or rule in current:
+                    self._run_iptables("-t", "nat", "-D", chain, *rule)
+                else:
+                    current.add(rule)
+
+        if members:
+            self._reconcile_ipset(
+                MASQUERADE_IPSET, members, exists, set_type="hash:net"
+            )
+            for rule in sorted(desired - current):
+                self._run_iptables("-t", "nat", "-A", "POSTROUTING", *rule)
+        return bool(members)
 
     def _run_ip(self, *args):
         """Run an `ip` command, raising on any failure."""
@@ -1022,6 +1086,7 @@ class AgentService(basic.BasicService):
                 f"rc={result.returncode} stderr={result.stderr}\n"
                 f"stdout={result.stdout}"
             )
+        return result.stdout
 
     def process_instance(
         self,
