@@ -450,6 +450,68 @@ class TestServerAgentRouting(TestServerAgentFirewall):
 
         assert seen_resolvers == [["9.9.9.9", "1.1.1.1"]]
 
+    def test_selective_masquerade_tracks_service_and_dns(
+        self, tmp_path, iptables_netns, monkeypatch
+    ):
+        resolved = {"203.0.113.10"}
+        monkeypatch.setattr(
+            server_agent, "_resolve_domain", lambda *args, **kwargs: (resolved, 0)
+        )
+        self._make_service("internal", subnets=["10.20.0.0/24"])
+        models.Service(
+            name="external",
+            subnets=[netaddr.IPNetwork("192.0.2.0/28")],
+            domains=["example.com"],
+            masquerade=True,
+        ).insert()
+        conf = self._make_conf(tmp_path, dns_resolve_min_interval_seconds=0)
+        agent = server_agent.AgentService(iter_min_period=4, prefixes={"": conf})
+
+        iptables = server_agent.IPTABLES_BIN_PATH
+        unrelated = ["-s", "10.9.0.0/24", "-j", "MASQUERADE"]
+        iptables_netns.run(iptables, "-t", "nat", "-A", "POSTROUTING", *unrelated)
+        original_rules = iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING")
+        agent._reconcile_routing()
+
+        name = "exvpn_svc_masquerade"
+        assert iptables_netns.get_ipset_members(name) == {
+            "192.0.2.0/28",
+            "203.0.113.10",
+        }
+        rules = iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING")
+        assert rules == (
+            original_rules
+            + f"-A POSTROUTING -s 10.8.0.0/24 -m addrtype ! --src-type LOCAL "
+            f"-m set --match-set {name} dst -j MASQUERADE\n"
+        )
+
+        iptables_netns.reset_calls()
+        agent._reconcile_routing()
+        assert iptables_netns.mutating_calls() == []
+
+        resolved = {"203.0.113.11"}
+        agent._reconcile_routing()
+        assert iptables_netns.get_ipset_members(name) == {
+            "192.0.2.0/28",
+            "203.0.113.11",
+        }
+        assert iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING") == rules
+
+        with agent._ctx.session_manager() as session:
+            service = next(
+                s
+                for s in models.Service.objects.get_all(session=session)
+                if s.name == "external"
+            )
+            service.masquerade = False
+            service.save(session=session)
+        agent._reconcile_routing()
+        assert (
+            iptables_netns.run(iptables, "-t", "nat", "-S", "POSTROUTING")
+            == original_rules
+        )
+        assert name not in agent._list_managed_ipsets()
+
 
 class TestServerAgentRoutingFailures(TestServerAgentFirewall):
     """Failure-path coverage for the ipset/ip command wrappers.

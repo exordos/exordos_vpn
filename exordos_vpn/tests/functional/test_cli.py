@@ -71,6 +71,7 @@ class TestServiceCli(CliTestCase):
                 "github.com,api.github.com",
                 "--nexthop",
                 "127.0.0.2",
+                "--masquerade",
                 "--tags",
                 "git",
             ],
@@ -80,6 +81,7 @@ class TestServiceCli(CliTestCase):
         service = self._get_service("ext-svc")
         assert service.domains == ["github.com", "api.github.com"]
         assert str(service.nexthop) == "127.0.0.2"
+        assert service.masquerade is True
         assert service.tags == ["git"]
 
     def test_service_create_without_subnets_or_domains_fails(self, monkeypatch):
@@ -108,12 +110,14 @@ class TestServiceCli(CliTestCase):
         row = next(r for r in rows if r["name"] == "listed-svc")
         assert row["domains"] == "example.com"
         assert row["nexthop"] == "127.0.0.3"
+        assert row["masquerade"] is False
 
     def test_service_reset_clears_nexthop_with_empty_string(self, monkeypatch):
         service = models.Service(
             name="reset-svc",
             subnets=[netaddr.IPNetwork("172.16.0.0/24")],
             nexthop=netaddr.IPAddress("127.0.0.4"),
+            masquerade=True,
         )
         service.insert()
 
@@ -125,6 +129,13 @@ class TestServiceCli(CliTestCase):
         assert result.exit_code == 0, result.output
         refreshed = self._get_service("reset-svc")
         assert refreshed.nexthop is None
+        assert refreshed.masquerade is True
+
+        result = self._invoke(
+            monkeypatch, ["service-reset", "reset-svc", "--no-masquerade"]
+        )
+        assert result.exit_code == 0, result.output
+        assert self._get_service("reset-svc").masquerade is False
 
     def test_service_reset_accepts_name(self, monkeypatch):
         service = models.Service(

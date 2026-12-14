@@ -1998,6 +1998,7 @@ def account_department_remove(ctx, account, departments):
     "the VPN gateway's own default route (requires routing_enabled on the "
     "server agent)",
 )
+@click.option("--masquerade", is_flag=True, help="Masquerade traffic to this service")
 @click.option(
     "--tags", default="", help="Comma-separated tags (e.g. finance,engineering)"
 )
@@ -2010,7 +2011,9 @@ def account_department_remove(ctx, account, departments):
     "(e.g. 'any,tcp:80-443,udp:53' or empty for any)",
 )
 @click.pass_context
-def service_create(ctx, name, subnets, domains, nexthop, tags, description, kinds):
+def service_create(
+    ctx, name, subnets, domains, nexthop, masquerade, tags, description, kinds
+):
     """Create a new service."""
     _ensure_config(ctx)
     session_ctx = ctx.obj["session_ctx"]
@@ -2032,6 +2035,7 @@ def service_create(ctx, name, subnets, domains, nexthop, tags, description, kind
             name=name,
             subnets=subnet_list,
             domains=domain_list,
+            masquerade=masquerade,
             tags=tag_list,
             description=description,
             **kwargs,
@@ -2046,6 +2050,8 @@ def service_create(ctx, name, subnets, domains, nexthop, tags, description, kind
             CONSOLE.print(f"Domains: {', '.join(service.domains)}")
         if service.nexthop:
             CONSOLE.print(f"Nexthop: {service.nexthop}")
+        if service.masquerade:
+            CONSOLE.print("Masquerade: enabled")
         if service.tags:
             CONSOLE.print(f"Tags: {', '.join(service.tags)}")
         if service.description:
@@ -2069,6 +2075,7 @@ def service_list(ctx):
             "subnets",
             "domains",
             "nexthop",
+            "masquerade",
             "tags",
             "description",
             "kinds",
@@ -2080,6 +2087,7 @@ def service_list(ctx):
                 ", ".join(str(i) for i in s.subnets) if s.subnets else "-",
                 ", ".join(s.domains) if s.domains else "-",
                 str(s.nexthop) if s.nexthop else "-",
+                s.masquerade,
                 ", ".join(s.tags) if s.tags else "-",
                 s.description or "-",
                 ", ".join(k.to_str() for k in s.kinds) if s.kinds else "-",
@@ -2108,6 +2116,9 @@ def service_list(ctx):
     help="Gateway IP to route this service's traffic via (pass an empty "
     "string to clear it back to normal routing)",
 )
+@click.option(
+    "--masquerade/--no-masquerade", default=None, help="Set masquerade for this service"
+)
 @click.option("--tags", default=None, help="Comma-separated tags (full overwrite)")
 @click.option("--description", default=None, help="Service description")
 @click.option(
@@ -2119,7 +2130,7 @@ def service_list(ctx):
 )
 @click.pass_context
 def service_reset(
-    ctx, service, name, subnets, domains, nexthop, tags, description, kinds
+    ctx, service, name, subnets, domains, nexthop, masquerade, tags, description, kinds
 ):
     """Reset service fields (full overwrite for each specified option)."""
     _ensure_config(ctx)
@@ -2137,6 +2148,8 @@ def service_reset(
             service.domains = [d.strip() for d in domains.split(",") if d.strip()]
         if nexthop is not None:
             service.nexthop = netaddr.IPAddress(nexthop) if nexthop.strip() else None
+        if masquerade is not None:
+            service.masquerade = masquerade
         if tags is not None:
             service.tags = [t.strip() for t in tags.split(",") if t.strip()]
         if description is not None:
@@ -2150,6 +2163,7 @@ def service_reset(
         CONSOLE.print(f"Subnets: {', '.join(str(i) for i in service.subnets) or '-'}")
         CONSOLE.print(f"Domains: {', '.join(service.domains) or '-'}")
         CONSOLE.print(f"Nexthop: {service.nexthop or '-'}")
+        CONSOLE.print(f"Masquerade: {'enabled' if service.masquerade else 'disabled'}")
         CONSOLE.print(f"Tags: {', '.join(service.tags) or '(none)'}")
         if service.description:
             CONSOLE.print(f"Description: {service.description}")
